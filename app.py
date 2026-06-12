@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Iterable, Optional
 
 import duckdb
@@ -18,6 +19,13 @@ SAMPLE_DIR = APP_DIR / "sample_data"
 
 MAX_SIGNAL_OPTIONS = 5000
 DEFAULT_ROW_LIMIT = 200_000
+
+# Standaard KdG Azure Blob container voor dit dashboard.
+# Je kunt extra opslagaccounts/containers configureren via Streamlit Secrets.
+DEFAULT_AZURE_PROFILE_KEY = "kdg_css"
+DEFAULT_AZURE_PROFILE_LABEL = "KdG CSS - La Coruna logger"
+FIXED_AZURE_CONTAINER_URL = "https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet"
+FIXED_AZURE_CONTAINER_NAME = "cssinputcontainer1-parquet"
 
 TIMESTAMP_CANDIDATES = [
     "timestamp",
@@ -110,14 +118,92 @@ def _hash_blob_name(name: str) -> str:
     return digest + suffix
 
 
-def get_azure_defaults() -> tuple[str, str, str, str]:
-    connection_string = os.environ.get("AZURE_STORAGE_CONNECTION_STRING", "") or _safe_secret(
-        "azure", "connection_string", ""
-    )
-    container_url = os.environ.get("AZURE_STORAGE_CONTAINER_URL", "") or _safe_secret("azure", "container_url", "")
-    container = os.environ.get("AZURE_STORAGE_CONTAINER", "") or _safe_secret("azure", "container", "")
-    prefix = os.environ.get("AZURE_STORAGE_PREFIX", "") or _safe_secret("azure", "prefix", "")
-    return connection_string, container_url, container, prefix
+def _secrets_section(section: str):
+    try:
+        value = st.secrets.get(section, {})
+        return value if hasattr(value, "items") else {}
+    except Exception:
+        return {}
+
+
+def _get_mapping_value(mapping, key: str, default: str = "") -> str:
+    try:
+        value = mapping.get(key, default)
+        return str(value) if value is not None else default
+    except Exception:
+        return default
+
+
+def _container_name_from_url(container_url: str) -> str:
+    try:
+        parsed = urlparse(container_url)
+        path = parsed.path.strip("/")
+        return path.split("/", 1)[0] if path else ""
+    except Exception:
+        return ""
+
+
+def get_storage_profiles() -> list[dict[str, str]]:
+    """Return configured Azure storage/container profiles.
+
+    Supported Streamlit Secrets formats:
+
+    Backwards-compatible single profile:
+    [azure]
+    connection_string = "..."
+    container_url = "https://account.blob.core.windows.net/container"
+    container = "container"
+    prefix = ""
+
+    Multiple profiles:
+    [storage_accounts.kdg_css]
+    label = "KdG CSS"
+    connection_string = "..."
+    container_url = "https://account.blob.core.windows.net/container"
+    container = "container"
+    prefix = ""
+    """
+    default_profile = {
+        "key": DEFAULT_AZURE_PROFILE_KEY,
+        "label": DEFAULT_AZURE_PROFILE_LABEL,
+        "connection_string": os.environ.get("AZURE_STORAGE_CONNECTION_STRING", "")
+        or _safe_secret("azure", "connection_string", ""),
+        "container_url": os.environ.get("AZURE_STORAGE_CONTAINER_URL", "")
+        or _safe_secret("azure", "container_url", "")
+        or FIXED_AZURE_CONTAINER_URL,
+        "container": os.environ.get("AZURE_STORAGE_CONTAINER", "")
+        or _safe_secret("azure", "container", "")
+        or FIXED_AZURE_CONTAINER_NAME,
+        "prefix": os.environ.get("AZURE_STORAGE_PREFIX", "") or _safe_secret("azure", "prefix", ""),
+    }
+    profiles: list[dict[str, str]] = [default_profile]
+
+    storage_accounts = _secrets_section("storage_accounts")
+    for key, cfg in storage_accounts.items():
+        if not hasattr(cfg, "items"):
+            continue
+        container_url = _get_mapping_value(cfg, "container_url", "")
+        container = _get_mapping_value(cfg, "container", "") or _container_name_from_url(container_url)
+        profiles.append(
+            {
+                "key": str(key),
+                "label": _get_mapping_value(cfg, "label", str(key)),
+                "connection_string": _get_mapping_value(cfg, "connection_string", ""),
+                "container_url": container_url,
+                "container": container,
+                "prefix": _get_mapping_value(cfg, "prefix", ""),
+            }
+        )
+
+    # Remove exact duplicates while preserving order.
+    seen: set[tuple[str, str, str]] = set()
+    unique_profiles: list[dict[str, str]] = []
+    for profile in profiles:
+        marker = (profile.get("label", ""), profile.get("container_url", ""), profile.get("container", ""))
+        if marker not in seen:
+            seen.add(marker)
+            unique_profiles.append(profile)
+    return unique_profiles
 
 
 def make_container_client(connection_string: str, container: str, container_url: str) -> ContainerClient:
@@ -126,12 +212,14 @@ def make_container_client(connection_string: str, container: str, container_url:
     The container URL may be public or may include a SAS token, for example:
     https://account.blob.core.windows.net/container?sp=rl&st=...&sig=...
     """
-    if container_url:
-        return ContainerClient.from_container_url(container_url)
+    # Gebruik een connection string wanneer die ingevuld is.
+    # Dat is nodig wanneer de vaste container-URL niet publiek leesbaar is.
     if connection_string and container:
         service = BlobServiceClient.from_connection_string(connection_string)
         return service.get_container_client(container)
-    raise ValueError("Vul een Azure container-URL in of gebruik een connection string + containernaam.")
+    if container_url:
+        return ContainerClient.from_container_url(container_url)
+    raise ValueError("Er is geen Azure container-URL of connection string beschikbaar.")
 
 
 @st.cache_data(show_spinner=False, ttl=300)
@@ -478,22 +566,74 @@ def main() -> None:
 
         selected_files: list[str] = []
         if source == "Azure Blob":
-            default_conn, default_container_url, default_container, default_prefix = get_azure_defaults()
-            container_url = st.text_input(
-                "Azure container-URL",
-                value=default_container_url,
-                help="Bijvoorbeeld https://storageaccount.blob.core.windows.net/container. Voeg een SAS-token toe als de container niet publiek leesbaar is.",
+            profiles = get_storage_profiles()
+            profile_labels = [p["label"] for p in profiles] + ["Handmatig / tijdelijk"]
+            selected_profile_label = st.selectbox(
+                "Opslagaccount / container",
+                profile_labels,
+                help="Kies een vooraf ingesteld opslagprofiel. Extra profielen configureer je in Streamlit Secrets onder [storage_accounts.<naam>]",
             )
-            connection_string = st.text_input(
-                "Azure Storage connection string (optioneel)",
-                value=default_conn,
-                type="password",
-                help="Alleen nodig als je geen publiek leesbare container-URL of SAS-URL gebruikt.",
-            )
-            container = st.text_input("Containernaam bij connection string", value=default_container)
+
+            if selected_profile_label == "Handmatig / tijdelijk":
+                connection_string = st.text_input(
+                    "Azure Storage connection string",
+                    value="",
+                    type="password",
+                    help="Gebruik dit wanneer de container private is.",
+                )
+                container_url = st.text_input(
+                    "Azure container-URL of SAS-URL",
+                    value=FIXED_AZURE_CONTAINER_URL,
+                    help="Bij publieke containers of SAS-URL's kan de app rechtstreeks via deze URL verbinden.",
+                )
+                container = st.text_input(
+                    "Containernaam bij connection string",
+                    value=_container_name_from_url(container_url) or FIXED_AZURE_CONTAINER_NAME,
+                )
+                base_prefix_default = ""
+            else:
+                selected_profile = profiles[profile_labels.index(selected_profile_label)]
+                st.markdown("**Gekozen opslagprofiel**")
+                st.caption(f"Profiel: `{selected_profile['label']}`")
+                if selected_profile.get("container_url"):
+                    st.code(selected_profile["container_url"], language="text")
+                connection_string = selected_profile.get("connection_string", "")
+                container_url = selected_profile.get("container_url", "")
+                container = selected_profile.get("container", "") or _container_name_from_url(container_url)
+                base_prefix_default = selected_profile.get("prefix", "")
+                if connection_string:
+                    st.success("Connection string gevonden in Secrets/omgeving.")
+                else:
+                    st.info("Geen connection string in dit profiel. De app probeert publieke/SAS-toegang via de container-URL.")
+                st.caption(f"Container bij connection string: `{container or '- niet ingevuld -'}`")
+
+                with st.expander("Geavanceerd: profiel tijdelijk overschrijven"):
+                    override_connection_string = st.text_input(
+                        "Andere connection string",
+                        value="",
+                        type="password",
+                        help="Alleen invullen als je dit profiel tijdelijk met andere credentials wil testen.",
+                    )
+                    override_container_url = st.text_input(
+                        "Andere Azure container-URL",
+                        value="",
+                        help="Alleen invullen als je tijdelijk een andere container of SAS-URL wil gebruiken.",
+                    )
+                    override_container = st.text_input(
+                        "Andere containernaam",
+                        value="",
+                        help="Alleen nodig wanneer je een andere connection string/container wil gebruiken.",
+                    )
+                    if override_connection_string.strip():
+                        connection_string = override_connection_string.strip()
+                    if override_container_url.strip():
+                        container_url = override_container_url.strip()
+                    if override_container.strip():
+                        container = override_container.strip()
+
             base_prefix = st.text_input(
                 "Basis-prefix",
-                value=default_prefix,
+                value=base_prefix_default,
                 help="Optioneel basispad binnen de container. Laat leeg om vanaf de container-root te zoeken.",
             )
             if st.button("Scan container", use_container_width=True):

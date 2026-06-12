@@ -2,20 +2,22 @@
 
 Streamlit prototype om J1939/CAN-signalen uit Parquet-bestanden te visualiseren.
 
-Deze versie gebruikt een **globale signaalselectie**:
+Deze versie ondersteunt:
 
-1. Kies eerst je Azure Blob-container of lokale Parquet-map.
-2. Kies optioneel een device/applicatie-map in de container.
-3. De app laadt standaard alle Parquet-bestanden onder die selectie.
-4. De signaallijst bevat signalen uit alle berichten/logbestanden.
-5. Je kiest per grafiek welke signalen je wil plotten.
+- keuze tussen meerdere Azure opslagaccounts/containers via **opslagprofielen**
+- device/applicatie-selectie op basis van mappen in de container
+- globale signaalselectie over alle Parquet-bestanden onder de gekozen device/applicatie
+- meerdere grafieken, elk met eigen signaalselectie
+- long/tidy en wide Parquet-layouts
+- filters op tijd, voertuig en rit/sessie indien kolommen bestaan
+- CSV-export
 
 ## Lokaal starten op Windows PowerShell
 
 Ga naar de map waar `app.py` en `requirements.txt` staan:
 
 ```powershell
-cd C:\Users\User\Downloads\j1939_streamlit_dashboard_all_signals\j1939_streamlit_dashboard
+cd C:\Users\User\Downloads\j1939_streamlit_dashboard_multi_storage\j1939_streamlit_dashboard
 ```
 
 Maak een virtuele omgeving en installeer dependencies:
@@ -28,45 +30,70 @@ python -m venv .venv
 Start de app:
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.port 8504
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.port 8506
 ```
 
 Open daarna:
 
 ```text
-http://localhost:8504
+http://localhost:8506
 ```
 
-## Azure instellingen
+## Meerdere opslagaccounts/containers instellen
 
-Je kunt werken met een Azure container-URL of met een connection string.
+Zet credentials niet in GitHub. Gebruik lokaal `.streamlit/secrets.toml` en in Streamlit Community Cloud **App settings → Secrets**.
 
-### Optie A: container-URL
+Voor één standaardprofiel kun je dit gebruiken:
 
-Voor een publieke container of SAS-URL:
+```toml
+[azure]
+connection_string = "DefaultEndpointsProtocol=https;AccountName=storagekdgcss;AccountKey=...;EndpointSuffix=core.windows.net"
+container_url = "https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet"
+container = "cssinputcontainer1-parquet"
+prefix = ""
+```
+
+Voor meerdere profielen gebruik je dit formaat:
+
+```toml
+[storage_accounts.kdg_css]
+label = "KdG CSS - La Coruna logger"
+connection_string = "DefaultEndpointsProtocol=https;AccountName=storagekdgcss;AccountKey=...;EndpointSuffix=core.windows.net"
+container_url = "https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet"
+container = "cssinputcontainer1-parquet"
+prefix = ""
+
+[storage_accounts.test_logger]
+label = "Test logger account"
+connection_string = "DefaultEndpointsProtocol=https;AccountName=<ander-account>;AccountKey=...;EndpointSuffix=core.windows.net"
+container_url = "https://<ander-account>.blob.core.windows.net/<andere-container>"
+container = "<andere-container>"
+prefix = ""
+```
+
+In de app verschijnt daarna een dropdown:
 
 ```text
-Azure container-URL:
-https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet
+Opslagaccount / container
+- KdG CSS - La Coruna logger
+- Test logger account
+- Handmatig / tijdelijk
 ```
 
-Als de container private is, moet de URL een SAS-token bevatten.
+## Welke velden betekenen wat?
 
-### Optie B: connection string
+- `label`: naam die je in de dropdown ziet.
+- `connection_string`: veilige manier om private containers te lezen.
+- `container_url`: container-URL of SAS-URL. Dit mag zonder SAS alleen als de container publiek leesbaar is.
+- `container`: containernaam die hoort bij de connection string.
+- `prefix`: optioneel basispad binnen de container.
 
-Gebruik dan:
+Voor jouw huidige container is dit:
 
 ```text
-Azure Storage connection string:
-DefaultEndpointsProtocol=https;AccountName=storagekdgcss;AccountKey=...;EndpointSuffix=core.windows.net
-
-Containernaam bij connection string:
-cssinputcontainer1-parquet
-
-Basis-prefix:
+container_url = https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet
+container = cssinputcontainer1-parquet
 ```
-
-Laat `Basis-prefix` leeg om vanaf de root van de container te zoeken.
 
 ## Device/applicatie-selectie
 
@@ -101,15 +128,26 @@ Max Parquet-bestanden laden (0 = alle)
 
 Laat deze op `0` voor volledige data. Zet tijdelijk lager om snel te testen.
 
-## Visualisatie
+## GitHub en Streamlit Cloud
 
-De app ondersteunt:
+Zorg dat je repo deze structuur heeft:
 
-- long/tidy data: `timestamp`, `signal_name`, `value`, eventueel `unit`, `pgn`, `spn`
-- wide data: `timestamp` + numerieke signaalkolommen
-- meerdere grafieken
-- per grafiek eigen signaalselectie
-- tijdsfilter
-- voertuig/rit-filter indien zulke kolommen bestaan
-- aggregatie: raw, 1 second, 10 seconds, 1 minute, 5 minutes
-- CSV-export van de selectie
+```text
+j1939-streamlit-dashboard/
+├── app.py
+├── requirements.txt
+├── README.md
+├── Dockerfile
+├── .streamlit/
+│   └── secrets.toml.example
+└── scripts/
+    └── generate_sample_data.py
+```
+
+In Streamlit Community Cloud zet je je echte secrets onder:
+
+```text
+Manage app → Settings → Secrets
+```
+
+Plak daar de `[storage_accounts.<naam>]` blokken. Herstart daarna de app.
