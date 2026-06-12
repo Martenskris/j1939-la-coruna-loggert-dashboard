@@ -57,7 +57,7 @@ Voor meerdere profielen gebruik je dit formaat:
 
 ```toml
 [storage_accounts.kdg_css]
-label = "KdG CSS - La Coruna logger"
+label = "Kdg CSS"
 connection_string = "DefaultEndpointsProtocol=https;AccountName=storagekdgcss;AccountKey=...;EndpointSuffix=core.windows.net"
 container_url = "https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet"
 container = "cssinputcontainer1-parquet"
@@ -75,7 +75,7 @@ In de app verschijnt daarna een dropdown:
 
 ```text
 Opslagaccount / container
-- KdG CSS - La Coruna logger
+- Kdg CSS
 - Test logger account
 - Handmatig / tijdelijk
 ```

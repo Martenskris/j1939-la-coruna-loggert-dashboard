@@ -23,7 +23,7 @@ DEFAULT_ROW_LIMIT = 200_000
 # Standaard KdG Azure Blob container voor dit dashboard.
 # Je kunt extra opslagaccounts/containers configureren via Streamlit Secrets.
 DEFAULT_AZURE_PROFILE_KEY = "kdg_css"
-DEFAULT_AZURE_PROFILE_LABEL = "KdG CSS - La Coruna logger"
+DEFAULT_AZURE_PROFILE_LABEL = "Kdg CSS"
 FIXED_AZURE_CONTAINER_URL = "https://storagekdgcss.blob.core.windows.net/cssinputcontainer1-parquet"
 FIXED_AZURE_CONTAINER_NAME = "cssinputcontainer1-parquet"
 
@@ -199,7 +199,7 @@ def get_storage_profiles() -> list[dict[str, str]]:
     seen: set[tuple[str, str, str]] = set()
     unique_profiles: list[dict[str, str]] = []
     for profile in profiles:
-        marker = (profile.get("label", ""), profile.get("container_url", ""), profile.get("container", ""))
+        marker = (profile.get("container_url", ""), profile.get("container", ""), profile.get("prefix", ""))
         if marker not in seen:
             seen.add(marker)
             unique_profiles.append(profile)
