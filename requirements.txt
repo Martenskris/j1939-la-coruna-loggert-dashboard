@@ -1,0 +1,9 @@
+streamlit>=1.37
+pandas>=2.2
+plotly>=5.24
+duckdb>=1.1
+pyarrow>=16.0
+azure-storage-blob>=12.20
+polars>=1.0
+adlfs>=2024.7
+python-dotenv>=1.0
